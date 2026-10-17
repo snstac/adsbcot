@@ -80,6 +80,16 @@ def test_create_tasks_explains_unusable_pymodes(reason):
             adsbcot.functions.create_tasks(config, clitool)
 
 
+def _create_tasks(config, clitool):
+    """create_tasks() builds an asyncio.Queue: on Python 3.9 that needs a loop,
+    as it has in production, where pytak calls it from its main coroutine."""
+
+    async def _main():
+        return adsbcot.functions.create_tasks(config, clitool)
+
+    return asyncio.run(_main())
+
+
 def test_create_tasks_tcp_creates_receiver_and_decoder():
     clitool = SimpleNamespace(tx_queue=object())
     config = {"FEED_URL": "tcp+beast://127.0.0.1:30005", "SENSOR_BEACON": "0"}
@@ -88,7 +98,7 @@ def test_create_tasks_tcp_creates_receiver_and_decoder():
     ), patch.object(adsbcot, "ADSBNetReceiver", return_value="rx"), patch.object(
         adsbcot, "ADSBNetWorker", return_value="decoder"
     ) as net_worker:
-        tasks = adsbcot.functions.create_tasks(config, clitool)
+        tasks = _create_tasks(config, clitool)
     assert tasks == {"rx", "decoder"}
     assert net_worker.call_args.args[-1] == "beast"
 
@@ -98,10 +108,12 @@ def test_create_tasks_plain_tcp_is_raw():
     config = {"FEED_URL": "tcp://127.0.0.1:30002", "SENSOR_BEACON": "0"}
     with patch.object(
         adsbcot.functions, "_pymodes_error", return_value=None
-    ), patch.object(adsbcot, "ADSBNetReceiver", return_value="rx") as receiver, patch.object(
+    ), patch.object(
+        adsbcot, "ADSBNetReceiver", return_value="rx"
+    ) as receiver, patch.object(
         adsbcot, "ADSBNetWorker", return_value="decoder"
     ):
-        adsbcot.functions.create_tasks(config, clitool)
+        _create_tasks(config, clitool)
     assert receiver.call_args.args[-1] == "raw"
 
 

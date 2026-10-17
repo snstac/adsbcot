@@ -62,7 +62,9 @@ class _FakeDecoder:
 
 def _config(**overrides):
     parser = ConfigParser()
-    parser.read_dict({"DEFAULT": {"FEED_URL": "tcp+raw://127.0.0.1:30002", **overrides}})
+    parser.read_dict(
+        {"DEFAULT": {"FEED_URL": "tcp+raw://127.0.0.1:30002", **overrides}}
+    )
     return parser["DEFAULT"]
 
 
