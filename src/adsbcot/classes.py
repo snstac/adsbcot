@@ -30,6 +30,7 @@ from urllib.parse import ParseResult, ParseResultBytes, urlparse
 
 import aiohttp
 import websockets
+import websockets.exceptions
 import pytak
 import aircot
 import adsbcot
@@ -412,17 +413,22 @@ class ADSBWorker(pytak.QueueWorker):
                     await self.get_feed(url)
                     await asyncio.sleep(int(poll_interval))
         elif "ws" in url_scheme:
-            try:
-                async with websockets.connect(url) as websocket:
-                    self._logger.info("Connected to: %s", url)
-                    async for message in websocket:
-                        self._logger.debug("message=%s", message)
-                        if message:
-                            j_event = json.loads(message)
-                            await self.handle_data(j_event)
-            except websockets.exceptions.ConnectionClosedError:
-                self._logger.warning("Websocket closed, reconnecting...")
-                await asyncio.sleep(2)
+            while True:
+                try:
+                    async with websockets.connect(url) as websocket:
+                        self._logger.info("Connected to: %s", url)
+                        async for message in websocket:
+                            self._logger.debug("message=%s", message)
+                            if message:
+                                j_event = json.loads(message)
+                                await self.handle_data(j_event)
+                except (websockets.exceptions.ConnectionClosed, OSError) as exc:
+                    self._logger.warning("Websocket error: %s", exc)
+                self._logger.warning(
+                    "Websocket closed, reconnecting in %ss",
+                    adsbcot.DEFAULT_RECONNECT_DELAY,
+                )
+                await asyncio.sleep(adsbcot.DEFAULT_RECONNECT_DELAY)
         elif "file" in url_scheme:
             if importlib.util.find_spec("asyncinotify") is None:
                 self._logger.info("asyncinotify not installed, using file polling.")
