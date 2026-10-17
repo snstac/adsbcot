@@ -427,11 +427,21 @@ class ADSBWorker(pytak.QueueWorker):
                         self._logger.info("Connected to: %s", url)
                         async for message in websocket:
                             self._logger.debug("message=%s", message)
-                            if message:
+                            if not message:
+                                continue
+                            try:
                                 j_event = json.loads(message)
-                                await self.handle_data(j_event)
-                except (websockets.exceptions.ConnectionClosed, OSError) as exc:
-                    self._logger.warning("Websocket error: %s", exc)
+                            except ValueError:
+                                self._logger.warning("Skipping non-JSON message")
+                                continue
+                            await self.handle_data(j_event)
+                except (
+                    websockets.exceptions.ConnectionClosed,
+                    websockets.exceptions.InvalidHandshake,
+                    asyncio.TimeoutError,
+                    OSError,
+                ) as exc:
+                    self._logger.warning("Websocket error: %r", exc)
                 self._logger.warning(
                     "Websocket closed, reconnecting in %ss",
                     adsbcot.DEFAULT_RECONNECT_DELAY,
@@ -632,9 +642,15 @@ class ADSBNetReceiver(pytak.QueueWorker):  # pylint: disable=too-few-public-meth
             else:
                 try:
                     await self._read(reader)
+                    self._logger.warning("Connection to %s:%s closed.", host, port)
+                except (OSError, ValueError) as exc:
+                    # ValueError: readline() found no newline within its limit,
+                    # e.g. tcp+raw pointed at a Beast port.
+                    self._logger.warning(
+                        "Error reading from %s:%s: %r", host, port, exc
+                    )
                 finally:
                     writer.close()
-                self._logger.warning("Connection to %s:%s closed.", host, port)
 
             # Without this a dropped decoder ended the task (or, at EOF, spun
             # on empty reads and starved every other task) until restart.

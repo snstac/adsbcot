@@ -20,8 +20,10 @@
 
 import asyncio
 import importlib
+import importlib.metadata
 import logging
 import os
+import re
 import warnings
 import xml.etree.ElementTree as ET
 
@@ -88,6 +90,21 @@ def _number(value: Any) -> Optional[float]:
         return None
 
 
+# Data types ADSBNetWorker can decode; pyModeS exits the process on others.
+TCP_DATA_TYPES = ("raw", "beast", "skysense")
+
+# pyModeS releases before 2.18 crash unpacking their own nuc_p()/nuc_v().
+MIN_PYMODES_VERSION = (2, 18)
+
+
+def _pymodes_version() -> Optional[str]:
+    """Return the installed pyModeS version, or None if it is unknown."""
+    try:
+        return importlib.metadata.version("pyModeS")
+    except Exception:  # NOQA pylint: disable=broad-except
+        return None
+
+
 def _pymodes_error() -> Optional[str]:
     """Return why pyModeS cannot decode TCP feeds, or None if it can.
 
@@ -100,6 +117,12 @@ def _pymodes_error() -> Optional[str]:
         importlib.import_module("pyModeS.streamer.source")
     except Exception as exc:  # NOQA pylint: disable=broad-except
         return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+
+    version = _pymodes_version()
+    if version:
+        release = tuple(int(part) for part in re.findall(r"\d+", version)[:2])
+        if release < MIN_PYMODES_VERSION:
+            return f"pyModeS {version} is installed, 2.18 or newer is required"
     return None
 
 
@@ -157,10 +180,14 @@ def create_tasks(
 
         net_queue: "asyncio.Queue[bytes]" = asyncio.Queue()
 
-        if "+" in feed_url.scheme:
-            _, data_type = feed_url.scheme.split("+")
-        else:
-            data_type = "raw"
+        _, _, data_type = feed_url.scheme.partition("+")
+        data_type = data_type or "raw"
+        if data_type not in TCP_DATA_TYPES:
+            raise ValueError(
+                f"Unsupported FEED_URL={_feed_url}: TCP feeds must be "
+                "tcp:// (raw), tcp+raw://, tcp+beast:// or tcp+skysense:// "
+                "(raw, beast or skysense)"
+            )
 
         tasks.add(adsbcot.ADSBNetReceiver(net_queue, config, data_type))
 
@@ -295,8 +322,7 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
         )
         if craft_type_name:
             tisb = craft_type_name.startswith("TIS-B")
-            remarks_fields.append(f"ADS-B Type: {craft_type}")
-            __adsb.set("craft_type", craft_type)
+            remarks_fields.append(f"ADS-B Type: {craft_type_name}")
 
     cot_uid: str = ""
     if "REG" in uid_key and reg:
@@ -331,7 +357,9 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
         cot_type = aircot.set_cot_type(icao_hex, category, flight, known_craft)
 
     nac_p = _number(_first(craft, "NACp", "nac_p")) or 0.0
-    nac_v = _number(_first(craft, "NACv", "nac_v")) or nac_p
+    nac_v = _number(_first(craft, "NACv", "nac_v"))
+    if nac_v is None:
+        nac_v = nac_p
 
     if craft.get("OnGround"):
         ground_const = 51.56

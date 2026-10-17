@@ -337,3 +337,18 @@ def test_pymodes_2_18_or_unknown_version_is_accepted(version):
         adsbcot.functions, "_pymodes_version", return_value=version
     ):
         assert adsbcot.functions._pymodes_error() is None
+
+
+def test_pymodes_version_unknown_without_metadata():
+    def _missing(_name):
+        raise adsbcot.functions.importlib.metadata.PackageNotFoundError
+
+    with patch.object(adsbcot.functions.importlib.metadata, "version", _missing):
+        assert adsbcot.functions._pymodes_version() is None
+
+
+def test_pymodes_version_reads_metadata():
+    with patch.object(
+        adsbcot.functions.importlib.metadata, "version", return_value="2.22.0"
+    ):
+        assert adsbcot.functions._pymodes_version() == "2.22.0"

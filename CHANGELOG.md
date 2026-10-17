@@ -14,13 +14,19 @@
   strings are handled. Fixes #24.
 - A TCP feed that disconnects is reconnected instead of spinning on the
   closed socket (which starved every other task, including CoT output).
-  Connection failures are retried, and IPv6 `[host]:port` URLs work.
-- WebSocket feeds reconnect after the connection drops instead of ending.
+  Refused connections, connection resets and unreadable raw streams are
+  retried after `DEFAULT_RECONNECT_DELAY`, and IPv6 `[host]:port` URLs work.
+- WebSocket feeds reconnect after the connection drops, a failed handshake
+  (e.g. HTTP 503) or an open timeout instead of ending; non-JSON messages are
+  skipped.
 - `DEFAULT_TCP_RAW_PORT` is now 30002, dump1090's raw output. 30003 is SBS
   CSV, which pyModeS cannot read. Docs and examples corrected.
 - A `tcp` `FEED_URL` without a usable pyModeS now fails with a message saying
   what to install, instead of a bare `ValueError` (#30, #23) or, with pyModeS
-  3, a crash on the first message.
+  3, a crash on the first message. pyModeS releases before 2.18 are reported
+  the same way.
+- An unsupported `tcp+<type>://` `FEED_URL` (e.g. `tcp+sbs://`) fails with a
+  message instead of pyModeS exiting the process.
 - `UID_KEY=REG` is honoured.
 - Stratux `TargetType` 3/4 (TIS-B) tracks are typed `a-u-A`; craft without a
   type no longer get `Type:0` remarks or `<reg>-0` callsigns.
