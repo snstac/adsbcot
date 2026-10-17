@@ -589,10 +589,10 @@ class ADSBNetReceiver(pytak.QueueWorker):  # pylint: disable=too-few-public-meth
 
         self._logger.info("Running %s for %s", self.__class__, url.geturl())
 
-        if ":" in url.netloc:
-            host, port = url.netloc.split(":")
-        else:
-            host = url.netloc
+        # hostname/port rather than splitting netloc, so [IPv6]:port works.
+        host = url.hostname
+        port = url.port
+        if port is None:
             if self.data_type == "raw":
                 port = adsbcot.DEFAULT_TCP_RAW_PORT
             elif self.data_type == "beast":
@@ -602,16 +602,39 @@ class ADSBNetReceiver(pytak.QueueWorker):  # pylint: disable=too-few-public-meth
 
         self._logger.debug("host=%s port=%s", host, port)
 
-        reader, _ = await asyncio.open_connection(host, port)
+        while True:
+            try:
+                reader, writer = await asyncio.open_connection(host, port)
+            except OSError as exc:
+                self._logger.warning(
+                    "Unable to connect to %s:%s: %s", host, port, exc
+                )
+            else:
+                try:
+                    await self._read(reader)
+                finally:
+                    writer.close()
+                self._logger.warning("Connection to %s:%s closed.", host, port)
 
-        if self.data_type == "raw":
-            while 1:
+            # Without this a dropped decoder ended the task (or, at EOF, spun
+            # on empty reads and starved every other task) until restart.
+            self._logger.info("Reconnecting in %ss", adsbcot.DEFAULT_RECONNECT_DELAY)
+            await asyncio.sleep(adsbcot.DEFAULT_RECONNECT_DELAY)
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        """Queue data from `reader` until the peer closes the connection.
+
+        At EOF readline()/read() return b"" at once, without yielding to the
+        event loop, so EOF must end the loop rather than be queued.
+        """
+        while True:
+            if self.data_type == "raw":
                 received = await reader.readline()
-                self.queue.put_nowait(received)
-        elif self.data_type == "beast":
-            while 1:
+            else:
                 received = await reader.read(4096)
-                self.queue.put_nowait(received)
+            if not received:
+                return
+            self.queue.put_nowait(received)
 
 
 class xFileWatcher(pytak.QueueWorker):

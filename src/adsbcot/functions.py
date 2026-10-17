@@ -19,7 +19,7 @@
 """ADSBCOT Functions."""
 
 import asyncio
-import importlib.util
+import importlib
 import logging
 import os
 import warnings
@@ -76,6 +76,21 @@ def _number(value: Any) -> Optional[float]:
         return None
 
 
+def _pymodes_error() -> Optional[str]:
+    """Return why pyModeS cannot decode TCP feeds, or None if it can.
+
+    ADSBNetWorker needs the pyModeS 2.x streamer API, which pyModeS 3 removed;
+    an installed-but-v3 pyModeS passes a plain import check and then fails at
+    the first message, so import the modules that are actually used.
+    """
+    try:
+        importlib.import_module("pyModeS.streamer.decode")
+        importlib.import_module("pyModeS.streamer.source")
+    except Exception as exc:  # NOQA pylint: disable=broad-except
+        return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    return None
+
+
 def sensor_beacon_enabled(config: Union[SectionProxy, dict]) -> bool:
     """Return whether the periodic receiver beacon is enabled."""
     value = config.get("SENSOR_BEACON", "1")
@@ -118,15 +133,13 @@ def create_tasks(config: SectionProxy, clitool: pytak.CLITool) -> Set[pytak.Work
         # HTTP, WebSocket, or file-based input:
         tasks.add(adsbcot.ADSBWorker(clitool.tx_queue, config))
     elif "tcp" in feed_url.scheme:
-        if importlib.util.find_spec("pyModeS") is None:
-            warnings.warn(
-                (
-                    f"Please reinstall {APP_NAME} with pyModeS support:"
-                    f"$ python3 -m pip install {APP_NAME}[with_pymodes]"
-                ),
-                ImportWarning,
+        pymodes_error = _pymodes_error()
+        if pymodes_error is not None:
+            raise ValueError(
+                f"FEED_URL={_feed_url} needs pyModeS 2.x ({pymodes_error}). "
+                f"Install it with: python3 -m pip install '{APP_NAME}[with_pymodes]' "
+                "or: python3 -m pip install 'pymodes>=2.18,<3'"
             )
-            raise ValueError
 
         net_queue: asyncio.Queue = asyncio.Queue()
 

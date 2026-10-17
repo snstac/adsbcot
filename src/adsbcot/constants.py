@@ -24,9 +24,13 @@ DEFAULT_FEED_URL: str = "file:///run/dump1090-fa/aircraft.json"
 # Default HTTP JSON feed polling interval, in seconds.
 DEFAULT_POLL_INTERVAL: str = "3"
 
-# Default non-HTTP TCP ports for raw & beast.
-DEFAULT_TCP_RAW_PORT: int = 30003
+# Default dump1090 TCP output ports for raw (AVR) & beast. Note 30003 is
+# BaseStation/SBS CSV, which pyModeS cannot decode.
+DEFAULT_TCP_RAW_PORT: int = 30002
 DEFAULT_TCP_BEAST_PORT: int = 30005
+
+# Seconds to wait before reconnecting a dropped TCP or WebSocket feed.
+DEFAULT_RECONNECT_DELAY: int = 5
 
 DEFAULT_RAPIDAPI_HOST: str = "adsb-exchange1.p.rapidapi.com"
 
