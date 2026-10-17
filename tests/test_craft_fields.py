@@ -24,8 +24,6 @@ default, which used to crash the converter or leak the literal text "NONE"
 into callsigns and remarks (#24).
 """
 
-import xml.etree.ElementTree as ET
-
 import pytest
 
 import adsbcot
@@ -42,14 +40,20 @@ def _xml(craft, config=None):
 @pytest.mark.parametrize("field", ["flight", "reg", "r", "squawk", "category", "t"])
 def test_null_text_fields_do_not_become_the_word_none(field):
     event = _xml({**BASE, field: None})
-    serialized = ET.tostring(event).decode()
-    assert "NONE" not in serialized.upper().replace("A9EE47", "")
+    callsign = event.find("detail/contact").attrib["callsign"]
+    remarks = event.find("detail/remarks").text
+    assert "NONE" not in callsign.upper()
+    assert "NONE" not in remarks.upper()
+    adsb = event.find("detail/__adsb").attrib
+    for attr in ("flight", "reg", "squawk", "cat", "craft_type"):
+        assert adsb.get(attr, "").upper() != "NONE"
 
 
 def test_null_flight_uses_icao_for_callsign():
     event = _xml({**BASE, "flight": None})
     callsign = event.find("detail/contact").attrib["callsign"]
-    assert callsign.startswith("A9EE47")
+    assert "NONE" not in callsign.upper()
+    assert callsign.endswith("(A9EE47)")
     assert event.find("detail/__adsb").get("flight") is None
 
 
@@ -106,3 +110,38 @@ def test_null_or_blank_description_is_omitted():
     for value in (None, "", "   "):
         event = _xml({**BASE, "desc": value})
         assert event.find("detail/__adsb").get("desc") is None
+
+
+class _RecordingStatus:
+    def __init__(self):
+        self.records = []
+
+    def count(self, *args, **kwargs):
+        return None
+
+    def set(self, *args, **kwargs):
+        return None
+
+    def write(self, *args, **kwargs):
+        return True
+
+    def record(self, **kwargs):
+        self.records.append(kwargs)
+
+
+def test_null_flight_is_reported_as_no_flight_in_status():
+    import asyncio
+    from configparser import ConfigParser
+
+    from adsbcot.classes import ADSBWorker
+
+    async def _main():
+        parser = ConfigParser()
+        parser.read_dict({"DEFAULT": {"INCLUDE_ALL_CRAFT": "true"}})
+        worker = ADSBWorker(asyncio.Queue(), parser["DEFAULT"])
+        worker.status = _RecordingStatus()
+        await worker.process_craft({**BASE, "flight": None, "gs": None})
+        return worker.status.records
+
+    records = asyncio.run(_main())
+    assert records[0]["flight"] is None

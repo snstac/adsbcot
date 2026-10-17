@@ -35,6 +35,8 @@ import aircot
 import adsbcot
 import xml.etree.ElementTree as ET
 
+from adsbcot.functions import _first
+
 try:
     import gpsd as _gpsd
 except ImportError:
@@ -240,9 +242,9 @@ class ADSBWorker(pytak.QueueWorker):
         # dead antenna. The `placed` flag keeps both facts visible.
         self.status.record(
             icao=icao,
-            flight=str(craft.get("flight", craft.get("Tail", ""))).strip() or None,
-            alt=craft.get("alt_geom", craft.get("alt_baro")),
-            speed=craft.get("gs", craft.get("Speed")),
+            flight=str(_first(craft, "flight", "Tail", default="")).strip() or None,
+            alt=_first(craft, "alt_geom", "alt_baro"),
+            speed=_first(craft, "gs", "Speed"),
             placed=event is not None,
         )
 

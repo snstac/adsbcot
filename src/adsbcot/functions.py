@@ -26,7 +26,7 @@ import warnings
 import xml.etree.ElementTree as ET
 
 from configparser import SectionProxy
-from typing import Optional, Set, Union
+from typing import Any, Optional, Set, Union
 from urllib.parse import ParseResult, urlparse
 
 import aircot
@@ -44,6 +44,36 @@ except ImportError as exc:
 APP_NAME = "adsbcot"
 Logger = logging.getLogger(__name__)
 Debug = bool(os.getenv("DEBUG", False))
+
+
+def _first(craft: dict, *keys: str, default: Any = None) -> Any:
+    """Return the value of the first of `keys` present in `craft` and not None.
+
+    Feeds send JSON ``null`` for fields they have not decoded yet, and
+    ``dict.get(key, default)`` returns that None instead of the default (#24).
+    """
+    for key in keys:
+        value = craft.get(key)
+        if value is not None:
+            return value
+    return default
+
+
+def _text(value: Any) -> str:
+    """Normalize a craft text field; None is empty, not the word "NONE"."""
+    if value is None:
+        return ""
+    return str(value).strip().upper()
+
+
+def _number(value: Any) -> Optional[float]:
+    """Return `value` as a float, or None if it is null or not numeric."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def sensor_beacon_enabled(config: Union[SectionProxy, dict]) -> bool:
@@ -142,8 +172,8 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
     if lastPosition:
         craft.update(lastPosition)
 
-    lat = craft.get("lat", craft.get("Lat"))
-    lon = craft.get("lon", craft.get("Lon", craft.get("Lng")))
+    lat = _first(craft, "lat", "Lat")
+    lon = _first(craft, "lon", "Lon", "Lng")
 
     if lat is None or lon is None:
         Logger.warning(f"No value for lat={lat} lon={lon}")
@@ -164,29 +194,22 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
 
     # Stratux reports Icao_addr as an int:
     icao_addr: str = aircot.icao_int_to_hex(
-        craft.get("icao_addr", craft.get("Icao_addr", 0))
+        _first(craft, "icao_addr", "Icao_addr", default=0)
     )
-    icao_hex: str = str(craft.get("hex", craft.get("icao", icao_addr))).strip().upper()
+    icao_hex: str = _text(_first(craft, "hex", "icao", default=icao_addr))
 
-    _flight = craft.get("flight", craft.get("Tail", ""))
-    flight: str = str(_flight).strip().upper()
-
-    _reg = craft.get("reg", craft.get("r", craft.get("Reg", "")))
-    reg: str = str(_reg).strip().upper()
-
-    _cat = craft.get("cat", craft.get("Category", craft.get("category", "")))
-    cat: str = str(_cat).strip().upper()
-
-    _squawk = craft.get("squawk", craft.get("Squawk", ""))
-    squawk: str = str(_squawk).strip().upper()
-
-    _type = craft.get("t", craft.get("TargetType", 0))
-    craft_type: str = str(_type).strip().upper()
+    flight: str = _text(_first(craft, "flight", "Tail"))
+    reg: str = _text(_first(craft, "reg", "r", "Reg"))
+    cat: str = _text(_first(craft, "cat", "Category", "category"))
+    squawk: str = _text(_first(craft, "squawk", "Squawk"))
+    craft_type: str = _text(_first(craft, "t", "TargetType", default=0))
+    # Model description, e.g. "AIRBUS A-320", from readsb-based APIs (#60).
+    desc: str = _text(craft.get("desc"))
 
     alt_upper: int = int(config.get("ALT_UPPER", "0"))
     alt_lower: int = int(config.get("ALT_LOWER", "0"))
 
-    alt_geom = craft.get("alt_geom")
+    alt_geom = _number(craft.get("alt_geom"))
 
     if alt_geom:
         remarks_fields.append(f"Alt:{craft.get('alt_geom')}")
@@ -229,6 +252,10 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
         category = aircot.set_category(cat, known_craft)
         remarks_fields.append(f"Cat.: {cat}")
         __adsb.set("cat", cat)
+
+    if desc:
+        remarks_fields.append(desc)
+        __adsb.set("desc", desc)
 
     if craft_type:
         __adsb.set("craft_type", str(craft_type))
@@ -284,8 +311,8 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
     else:
         cot_type = aircot.set_cot_type(icao_hex, category, flight, known_craft)
 
-    nac_p = craft.get("NACp", craft.get("nac_p", 0.0))
-    nac_v = craft.get("NACv", craft.get("nac_v", nac_p))
+    nac_p = _number(_first(craft, "NACp", "nac_p")) or 0.0
+    nac_v = _number(_first(craft, "NACv", "nac_v")) or nac_p
 
     if craft.get("OnGround"):
         ground_const = 51.56
@@ -294,7 +321,7 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
         ground_const = 56.57
         # Multiply alt_geom by "Clarke 1880 (international foot)"
         hae = aircot.functions.get_hae(
-            craft.get("Alt", craft.get("alt_geom", craft.get("alt_geom_x")))
+            _number(_first(craft, "Alt", "alt_geom", "alt_geom_x"))
         )
 
     ce = str(float(nac_p) + ground_const)
@@ -308,13 +335,10 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
 
     track: ET.Element = ET.Element("track")
 
-    course = craft.get(
-        "trk", craft.get("track", craft.get("Track", pytak.DEFAULT_COT_VAL))
-    )
+    course = _first(craft, "trk", "track", "Track", default=pytak.DEFAULT_COT_VAL)
     track.set("course", str(course))
 
-    _speed = craft.get("gs", craft.get("Speed", 0.0))
-    speed = aircot.functions.get_speed(_speed)
+    speed = aircot.functions.get_speed(_number(_first(craft, "gs", "Speed")))
     track.set("speed", str(speed))
 
     track.set("slope", str(craft.get("Vvel", pytak.DEFAULT_COT_VAL)))
