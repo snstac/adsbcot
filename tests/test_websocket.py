@@ -114,3 +114,34 @@ def test_websocket_reconnects_after_connect_failure():
     connects, handled = _run([_Refused(), _FakeSocket([])])
     assert len(connects) == 3
     assert handled == []
+
+
+class _Raises:
+    def __init__(self, exc):
+        self.exc = exc
+
+    async def __aenter__(self):
+        raise self.exc
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        websockets.exceptions.InvalidStatusCode(503, None),
+        asyncio.TimeoutError(),
+    ],
+)
+def test_websocket_retries_handshake_failures(exc):
+    """A 5xx on the upgrade, or an open timeout (not an OSError before Python
+    3.11), ended the worker."""
+    connects, handled = _run([_Raises(exc), _FakeSocket([])])
+    assert len(connects) == 3
+
+
+def test_websocket_skips_a_bad_json_frame():
+    craft = {"hex": "a9ee47", "lat": 1.0, "lon": 2.0}
+    connects, handled = _run([_FakeSocket(["not json", json.dumps(craft)])])
+    assert handled == [craft]

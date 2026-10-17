@@ -22,7 +22,12 @@ import asyncio
 
 from configparser import ConfigParser
 
+import pytest
+
 from adsbcot.classes import ADSBNetWorker
+
+# _run_decoder uses pyModeS's df()/crc() even with a fake decoder.
+pytest.importorskip("pyModeS.streamer.decode")
 
 # A valid DF17 identification frame (CRC passes), from "The 1090MHz Riddle".
 DF17_IDENT = "8D4840D6202CC371C32CE0576098"

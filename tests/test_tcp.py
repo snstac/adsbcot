@@ -256,3 +256,84 @@ def test_receiver_retries_when_connection_refused():
 
     asyncio.run(_main())
     assert len(attempts) == 2
+
+
+class _FailingReader:
+    """A reader whose first read raises `exc`."""
+
+    def __init__(self, exc):
+        self.exc = exc
+
+    async def readline(self):
+        raise self.exc
+
+    async def read(self, _n=-1):
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "data_type,exc",
+    [
+        ("beast", ConnectionResetError(104, "Connection reset by peer")),
+        ("raw", ConnectionResetError(104, "Connection reset by peer")),
+        # readline() on a stream with no newline in 64 KiB, e.g. tcp+raw
+        # pointed at a Beast port.
+        ("raw", ValueError("Separator is not found, and chunk exceed the limit")),
+    ],
+)
+def test_receiver_reconnects_after_read_error(data_type, exc):
+    """A reset (dump1090 killed, network drop) ended the task and with it the
+    whole gateway, as pytak stops on the first task exception."""
+    connects = []
+    writers = []
+
+    async def _open_connection(host, port):
+        connects.append((host, port))
+        if len(connects) > 1:
+            raise _Stop
+        writers.append(_Writer())
+        return _FailingReader(exc), writers[-1]
+
+    async def _sleep(_delay):
+        return None
+
+    async def _main():
+        receiver = ADSBNetReceiver(
+            asyncio.Queue(), _config(f"tcp+{data_type}://h:1"), data_type
+        )
+        with patch("asyncio.open_connection", _open_connection), patch(
+            "adsbcot.classes.asyncio.sleep", _sleep
+        ):
+            with pytest.raises(_Stop):
+                await receiver.run()
+
+    asyncio.run(_main())
+    assert len(connects) == 2
+    assert writers[0].closed
+
+
+@pytest.mark.parametrize(
+    "url", ["tcp+avr://h:30002", "tcp+sbs://h:30003", "tcp+a+b://h"]
+)
+def test_create_tasks_rejects_unknown_tcp_type(url):
+    """pyModeS calls os._exit(1) for an unknown type; fail with a message."""
+    clitool = SimpleNamespace(tx_queue=object())
+    with patch.object(adsbcot.functions, "_pymodes_error", return_value=None):
+        with pytest.raises(ValueError, match="raw, beast or skysense"):
+            _create_tasks({"FEED_URL": url, "SENSOR_BEACON": "0"}, clitool)
+
+
+@pytest.mark.parametrize("version", ["2.8", "2.15", "2.17"])
+def test_pymodes_before_2_18_is_rejected(version):
+    with patch.object(adsbcot.functions.importlib, "import_module"), patch.object(
+        adsbcot.functions, "_pymodes_version", return_value=version
+    ):
+        assert "2.18" in adsbcot.functions._pymodes_error()
+
+
+@pytest.mark.parametrize("version", ["2.18", "2.22.0", None])
+def test_pymodes_2_18_or_unknown_version_is_accepted(version):
+    with patch.object(adsbcot.functions.importlib, "import_module"), patch.object(
+        adsbcot.functions, "_pymodes_version", return_value=version
+    ):
+        assert adsbcot.functions._pymodes_error() is None

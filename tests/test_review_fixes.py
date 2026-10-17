@@ -73,13 +73,13 @@ def test_stratux_tisb_target_type_is_marked_unknown(target_type):
     str, so TIS-B was never recognised."""
     event = _xml({**BASE, "TargetType": target_type})
     assert event.attrib["type"] == "a-u-A"
-    assert f"ADS-B Type: {target_type}" in event.find("detail/remarks").text
+    assert "ADS-B Type: TIS-B" in event.find("detail/remarks").text
 
 
 def test_stratux_adsb_target_type_keeps_normal_type():
     event = _xml({**BASE, "category": "A1", "TargetType": 1})
     assert event.attrib["type"] != "a-u-A"
-    assert "ADS-B Type: 1" in event.find("detail/remarks").text
+    assert "ADS-B Type: ADS-B" in event.find("detail/remarks").text
 
 
 def test_null_signal_level_falls_back_to_rssi():
@@ -137,3 +137,11 @@ def test_unknown_hex_is_not_matched_by_literal_hex_registration(tmp_path):
     with patch.object(adsbcot.classes, "make_status"):
         assert asyncio.run(_main()) is None
     assert queued == []
+
+
+def test_zero_nac_v_is_not_replaced_by_nac_p():
+    """nac_v 0 is a real value; only a missing nac_v falls back to nac_p."""
+    event = _xml({**BASE, "nac_p": 9, "nac_v": 0})
+    assert event.find("point").attrib["le"] == "12.5"
+    event = _xml({**BASE, "nac_p": 9})
+    assert event.find("point").attrib["le"] == "21.5"
