@@ -26,7 +26,7 @@ import warnings
 import xml.etree.ElementTree as ET
 
 from configparser import SectionProxy
-from typing import Any, Optional, Set, Union
+from typing import Any, Dict, Optional, Set, Union
 from urllib.parse import ParseResult, urlparse
 
 import aircot
@@ -41,12 +41,24 @@ except ImportError as exc:
     warnings.warn("ADSBCOT ignoring ImportError for: pyModeS")
 
 
+# Stratux TargetType values, see cyoung/stratux main/traffic.go.
+TARGET_TYPE_NAMES: Dict[int, str] = {
+    0: "Mode S",
+    1: "ADS-B",
+    2: "ADS-R",
+    3: "TIS-B S",
+    4: "TIS-B",
+}
+
+# A configparser section, or a plain dict in tests and library use.
+Config = Union[SectionProxy, Dict[str, Any]]
+
 APP_NAME = "adsbcot"
 Logger = logging.getLogger(__name__)
 Debug = bool(os.getenv("DEBUG", False))
 
 
-def _first(craft: dict, *keys: str, default: Any = None) -> Any:
+def _first(craft: Dict[str, Any], *keys: str, default: Any = None) -> Any:
     """Return the value of the first of `keys` present in `craft` and not None.
 
     Feeds send JSON ``null`` for fields they have not decoded yet, and
@@ -91,13 +103,15 @@ def _pymodes_error() -> Optional[str]:
     return None
 
 
-def sensor_beacon_enabled(config: Union[SectionProxy, dict]) -> bool:
+def sensor_beacon_enabled(config: Config) -> bool:
     """Return whether the periodic receiver beacon is enabled."""
     value = config.get("SENSOR_BEACON", "1")
     return str(value).strip().lower() not in {"0", "false", "no", "off"}
 
 
-def create_tasks(config: SectionProxy, clitool: pytak.CLITool) -> Set[pytak.Worker,]:
+def create_tasks(
+    config: SectionProxy, clitool: pytak.CLITool
+) -> Set[pytak.Worker]:
     """Create specific coroutine task set for this application.
 
     Parameters
@@ -141,7 +155,7 @@ def create_tasks(config: SectionProxy, clitool: pytak.CLITool) -> Set[pytak.Work
                 "or: python3 -m pip install 'pymodes>=2.18,<3'"
             )
 
-        net_queue: asyncio.Queue = asyncio.Queue()
+        net_queue: "asyncio.Queue[bytes]" = asyncio.Queue()
 
         if "+" in feed_url.scheme:
             _, data_type = feed_url.scheme.split("+")
@@ -159,9 +173,9 @@ def create_tasks(config: SectionProxy, clitool: pytak.CLITool) -> Set[pytak.Work
 
 
 def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,too-many-statements
-    craft: dict,
-    config: Union[SectionProxy, dict, None] = None,
-    known_craft: Optional[dict] = None,
+    craft: Dict[str, Any],
+    config: Optional[Config] = None,
+    known_craft: Optional[Dict[str, Any]] = None,
 ) -> Optional[ET.Element]:
     """
     Serialize ADS-B data as Cursor on Target.
@@ -215,7 +229,9 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
     reg: str = _text(_first(craft, "reg", "r", "Reg"))
     cat: str = _text(_first(craft, "cat", "Category", "category"))
     squawk: str = _text(_first(craft, "squawk", "Squawk"))
-    craft_type: str = _text(_first(craft, "t", "TargetType", default=0))
+    craft_type: str = _text(_first(craft, "t", "TargetType"))
+    # Stratux reports the ADS-B target type as an int, see TARGET_TYPE_NAMES.
+    target_type = craft.get("TargetType")
     # Model description, e.g. "AIRBUS A-320", from readsb-based APIs (#60).
     desc: str = _text(craft.get("desc"))
 
@@ -274,36 +290,25 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
         __adsb.set("craft_type", str(craft_type))
         remarks_fields.append(f"Type:{craft_type}")
 
-        craft_type_name: Union[str, None] = None
-        if craft_type == 0:
-            craft_type_name = "Mode S"
-        elif craft_type == 1:
-            craft_type_name = "ADS-B"
-        elif craft_type == 2:
-            craft_type_name = "ADS-R"
-        elif craft_type == 3:
-            craft_type_name = "TIS-B S"
-            tisb = True
-        elif craft_type == 4:
-            craft_type_name = "TIS-B"
-            tisb = True
+        craft_type_name = (
+            TARGET_TYPE_NAMES.get(target_type) if isinstance(target_type, int) else None
+        )
         if craft_type_name:
+            tisb = craft_type_name.startswith("TIS-B")
             remarks_fields.append(f"ADS-B Type: {craft_type}")
             __adsb.set("craft_type", craft_type)
 
     cot_uid: str = ""
     if "REG" in uid_key and reg:
         cot_uid = f"REG-{reg}"
-    elif "ICAO" in uid_key and icao_hex:
-        cot_uid = f"ICAO-{icao_hex}"
-    if "FLIGHT" in uid_key and flight:
+    elif "FLIGHT" in uid_key and flight:
         cot_uid = f"FLIGHT-{flight}"
     elif icao_hex:
         cot_uid = f"ICAO-{icao_hex}"
     elif flight:
         cot_uid = f"FLIGHT-{flight}"
     else:
-        Logger.warning(f"cot_uid={cot_uid}")
+        Logger.warning("No ICAO, flight or UID_KEY=REG registration for craft")
         return None
 
     if flight:
@@ -319,8 +324,9 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
 
     cat = aircot.set_category(cat, known_craft)
 
-    if tisb:
-        cot_type = "a-u-A"
+    if tisb or not icao_hex:
+        # aircot derives the type from the ICAO address and cannot parse ""
+        cot_type = known_craft.get("COT") or "a-u-A"
     else:
         cot_type = aircot.set_cot_type(icao_hex, category, flight, known_craft)
 
@@ -357,7 +363,7 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
     track.set("slope", str(craft.get("Vvel", pytak.DEFAULT_COT_VAL)))
 
     _radio = ET.Element("_radio")
-    _signal = craft.get("SignalLevel", craft.get("rssi"))
+    _signal = _first(craft, "SignalLevel", "rssi")
     if _signal:
         __adsb.set("signalLevel", str(_signal))
         _radio.set("signal", str(_signal))
@@ -403,16 +409,22 @@ def adsb_to_cot_xml(  # NOQA pylint: disable=too-many-locals,too-many-branches,t
 
 
 def gen_sensor_cot(
-    config=None, lat: float = 0.0, lon: float = 0.0, hae: float = 0.0,
-    ce: str = "9999999.0", le: str = "9999999.0",
-):
+    config: Optional[Config] = None,
+    lat: float = 0.0,
+    lon: float = 0.0,
+    hae: float = 0.0,
+    ce: str = "9999999.0",
+    le: str = "9999999.0",
+) -> Optional[ET.Element]:
     """Generate a periodic sensor beacon CoT (a-f-G-E-S-E)."""
     config = config or {}
     sensor_id = config.get("SENSOR_ID", adsbcot.DEFAULT_SENSOR_ID)
     cot_type = config.get("SENSOR_COT_TYPE", adsbcot.DEFAULT_SENSOR_COT_TYPE)
     cot_stale = int(config.get("COT_STALE", pytak.DEFAULT_COT_STALE))
-    callsign = config.get("SENSOR_CALLSIGN", sensor_id)
-    payload_type = config.get("SENSOR_PAYLOAD_TYPE", adsbcot.DEFAULT_SENSOR_PAYLOAD_TYPE)
+    callsign = str(config.get("SENSOR_CALLSIGN", sensor_id))
+    payload_type = config.get(
+        "SENSOR_PAYLOAD_TYPE", adsbcot.DEFAULT_SENSOR_PAYLOAD_TYPE
+    )
 
     contact = ET.Element("contact")
     contact.set("callsign", callsign)
@@ -433,9 +445,9 @@ def gen_sensor_cot(
 
 
 def adsb_to_cot(
-    craft: dict,
-    config: Union[SectionProxy, dict, None] = None,
-    known_craft: Optional[dict] = None,
+    craft: Dict[str, Any],
+    config: Optional[Config] = None,
+    known_craft: Optional[Dict[str, Any]] = None,
 ) -> Optional[bytes]:
     """Return CoT XML object as an XML string."""
     cot: Optional[ET.Element] = adsb_to_cot_xml(craft, config, known_craft)

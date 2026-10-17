@@ -18,6 +18,8 @@
 
 """ADSBCOT Constants."""
 
+import socket as _socket
+
 # Feed URL to use out of the box, in this case the JSON from the local filesystem.
 DEFAULT_FEED_URL: str = "file:///run/dump1090-fa/aircraft.json"
 
@@ -40,7 +42,6 @@ DEFAULT_SENSOR_LAT: float = 0.0
 DEFAULT_SENSOR_LON: float = 0.0
 DEFAULT_SENSOR_HAE: float = 0.0
 
-import socket as _socket
 DEFAULT_SENSOR_ID: str = f"adsbcot_{_socket.gethostname()}"
 DEFAULT_SENSOR_COT_TYPE: str = "a-f-G-E-S-E"
 DEFAULT_SENSOR_PAYLOAD_TYPE: str = "ADS-B-Receiver"
