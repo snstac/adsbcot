@@ -457,7 +457,7 @@ def gen_sensor_cot(
     contact = ET.Element("contact")
     contact.set("callsign", callsign)
 
-    sensor_elem = ET.Element("sensor")
+    sensor_elem = ET.Element("__cuas")
     sensor_elem.set("sensor_id", sensor_id)
     sensor_elem.set("type", payload_type)
 

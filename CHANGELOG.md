@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- Put receiver beacon metadata in `__cuas` instead of `sensor` to avoid a false field of view in TAK clients.
 - Accept `https://` `FEED_URL`s (previously no worker was created and nothing
   was reported). Fixes #59.
 - Require `aircot >= 4.0.0`; callsigns now carry the ICAO hex suffix that the
