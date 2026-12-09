@@ -403,7 +403,9 @@ def test_gen_sensor_cot_defaults():
     assert event.get("how") == "m-g"
     assert event.get("access") == pytak.DEFAULT_COT_ACCESS
     assert event.find("detail/contact").get("callsign") == sid
-    sensor = event.find("detail/sensor")
+    assert event.find(".//sensor") is None
+    sensor = event.find("detail/__cuas")
+    assert sensor is not None
     assert sensor.get("sensor_id") == sid
     assert sensor.get("type") == adsbcot.DEFAULT_SENSOR_PAYLOAD_TYPE
     point = event.find("point")
@@ -430,7 +432,9 @@ def test_gen_sensor_cot_overrides():
     assert event.get("type") == "a-f-G-E-S"
     assert event.get("access") == "CUI"
     assert event.find("detail/contact").get("callsign") == "Roof Receiver"
-    sensor = event.find("detail/sensor")
+    assert event.find(".//sensor") is None
+    sensor = event.find("detail/__cuas")
+    assert sensor is not None
     assert sensor.get("sensor_id") == "rx1"
     assert sensor.get("type") == "UAT-Receiver"
     point = event.find("point")

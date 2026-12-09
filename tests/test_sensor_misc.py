@@ -173,7 +173,7 @@ def test_sensor_run_puts_beacon_cot_then_sleeps_period():
     assert float(point.get("lat")) == 37.5
     assert float(point.get("lon")) == -122.25
     assert float(point.get("hae")) == 10.0
-    assert event.find("detail/sensor").get("sensor_id") == "test01"
+    assert event.find("detail/__cuas").get("sensor_id") == "test01"
 
 
 def test_sensor_run_skips_put_when_no_cot():
